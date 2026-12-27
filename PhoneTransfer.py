@@ -1,9 +1,5 @@
-import datetime
 import os
 import socket
-import ssl
-import subprocess
-import sys
 import time
 import tkinter as tk
 import urllib.parse as u
@@ -11,48 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from tkinter import filedialog
 
 BASE_DIR = "C:/Users/khano" if os.path.exists("C:/Users/khano") else os.path.expanduser("~")
-CERT_PATH = os.path.join(BASE_DIR, "cert.pem")
-KEY_PATH = os.path.join(BASE_DIR, "key.pem")
 PORT = 8000
-
-
-def ensure_cert():
-    if os.path.exists(CERT_PATH) and os.path.exists(KEY_PATH):
-        return
-    try:
-        import cryptography.x509 as x
-    except ImportError:
-        print("Setting up HTTPS (one-time)...")
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "cryptography"])
-        import cryptography.x509 as x
-
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import rsa
-    from cryptography.x509.oid import NameOID
-
-    key = rsa.generate_private_key(65537, 2048)
-    name = x.Name([x.NameAttribute(NameOID.COMMON_NAME, "local-transfer")])
-    now = datetime.datetime.now(datetime.timezone.utc)
-    cert = (
-        x.CertificateBuilder()
-        .subject_name(name)
-        .issuer_name(name)
-        .public_key(key.public_key())
-        .serial_number(x.random_serial_number())
-        .not_valid_before(now)
-        .not_valid_after(now + datetime.timedelta(days=3650))
-        .sign(key, hashes.SHA256())
-    )
-    with open(CERT_PATH, "wb") as f:
-        f.write(cert.public_bytes(serialization.Encoding.PEM))
-    with open(KEY_PATH, "wb") as f:
-        f.write(
-            key.private_bytes(
-                serialization.Encoding.PEM,
-                serialization.PrivateFormat.TraditionalOpenSSL,
-                serialization.NoEncryption(),
-            )
-        )
 
 
 def get_active_ip():
@@ -79,8 +34,6 @@ def show_progress(label, cur, tot, start_time):
 
 
 def main():
-    ensure_cert()
-
     print("\n1. Send files from PC to phone")
     print("2. Receive files from phone to PC")
     choice = input("Choose (1 or 2): ").strip()
@@ -109,7 +62,7 @@ def main():
         return
 
     ip = get_active_ip()
-    print(f"\nHere is the address https://{ip}:{PORT} open this on your phone in any browser like Chrome\n")
+    print(f"\nHere is the address http://{ip}:{PORT} open this on your phone in any browser like Chrome\n")
     print("Press Ctrl+C to stop when finished.\n")
 
     class Handler(BaseHTTPRequestHandler):
@@ -123,11 +76,11 @@ def main():
             if choice == "1":
                 if self.path == "/":
                     self.send_response(200)
-                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.end_headers()
                     if not head_only:
                         links = "".join(
-                            f'<a href="/d/{u.quote(name)}" download '
+                            f'<a href="/d/{u.quote(name)}" download="{name}" '
                             f'style="font-size:20px;display:block;margin:12px 0">Download {name}</a>'
                             for name in files_map
                         )
@@ -142,7 +95,10 @@ def main():
                         t0 = time.time()
                         self.send_response(200)
                         self.send_header("Content-Type", "application/octet-stream")
-                        self.send_header("Content-Disposition", "attachment")
+                        self.send_header(
+                            "Content-Disposition",
+                            f'attachment; filename="{key}"; filename*=UTF-8\'\'{u.quote(key)}',
+                        )
                         self.send_header("Content-Length", str(tot))
                         self.end_headers()
                         if not head_only:
@@ -159,7 +115,7 @@ def main():
                         self.send_error(404)
             else:
                 self.send_response(200)
-                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.end_headers()
                 if not head_only:
                     html = (
@@ -204,7 +160,7 @@ def main():
                         print(f"Saved: {filename}")
 
             self.send_response(200)
-            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
             html = (
                 f'<meta name="viewport" content="width=device-width">'
@@ -213,15 +169,11 @@ def main():
             )
             self.wfile.write(html.encode("utf-8"))
 
-    class QuietHTTPSServer(ThreadingHTTPServer):
+    class QuietServer(ThreadingHTTPServer):
         def handle_error(self, request, client_address):
             pass
 
-    server = QuietHTTPSServer(("0.0.0.0", PORT), Handler)
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(CERT_PATH, KEY_PATH)
-    server.socket = ctx.wrap_socket(server.socket, server_side=True)
-
+    server = QuietServer(("0.0.0.0", PORT), Handler)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
